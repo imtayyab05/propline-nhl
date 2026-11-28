@@ -196,7 +196,10 @@ def build(day: str, schedule: pd.DataFrame, starters: pd.DataFrame, quality: pd.
 def track_record(read_all) -> dict:
     """Top-10 hit rate vs base rate per graded board, last 30 days and season."""
     try:
-        rows = pd.DataFrame(read_all("pick_results", {"select": "slate_date,board,rank,result,base_p"}))
+        # ordered on the table's key: unordered paging can repeat or skip rows (28 Nov)
+        rows = pd.DataFrame(read_all("pick_results", {
+            "select": "slate_date,board,rank,result,base_p",
+            "order": "slate_date.asc,board.asc,game_id.asc,subject.asc"}))
     except Exception:  # noqa: BLE001 - before the Results tables exist
         return {}
     if rows.empty:
