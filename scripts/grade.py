@@ -67,8 +67,16 @@ def grade_one(day: str, today: date, test: bool) -> tuple[pd.DataFrame, str]:
     if test:
         snaps = results.boards_as_snapshots(day)
     else:
+        # A FIXED order: pages of an unordered read are not guaranteed stable, and on
+        # 28 Nov the 27 Nov grade failed with a duplicate key (the same snapshot row
+        # twice across pages, while the morning run had just rewritten the table).
         snaps = pd.DataFrame(read_all("pick_snapshots",
-                                      {"select": "*", "slate_date": f"eq.{day}"}))
+                                      {"select": "*", "slate_date": f"eq.{day}",
+                                       "order": "board.asc,game_id.asc,subject.asc"}))
+        dup = snaps.duplicated(["board", "game_id", "subject"]) if not snaps.empty else []
+        if len(snaps) and dup.any():
+            print(f"  WARN  {int(dup.sum())} duplicate snapshot rows dropped")
+            snaps = snaps[~dup]
     if snaps.empty:
         return pd.DataFrame(), "no snapshot"
     gids = sorted(snaps["game_id"].astype(int).unique())
@@ -79,6 +87,13 @@ def grade_one(day: str, today: date, test: bool) -> tuple[pd.DataFrame, str]:
         return pd.DataFrame(), f"waiting: {len(unfinished)} game(s) not final"
     logs = results.day_logs(day)
     res = results.grade(day, snaps, games, logs)
+    if not res.empty:
+        # belt and braces: one row per key, or the upsert fails ("ON CONFLICT ... cannot
+        # affect row a second time") and the whole night goes ungraded
+        dup = res.duplicated(["board", "game_id", "subject"])
+        if dup.any():
+            print(f"  WARN  {int(dup.sum())} duplicate graded rows dropped")
+            res = res[~dup]
     note = (f"{len(gids)} games ({len(unfinished)} not completed -> void), "
             f"{len(logs)} player lines")
     return res, note

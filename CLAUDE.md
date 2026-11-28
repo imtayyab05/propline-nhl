@@ -330,3 +330,10 @@ player's last game on ANY team; never played for the current club but played els
 within TRADE_GRACE_DAYS (7) or with no club game since -> IN "traded, no game for X yet".
 Tested on all 12 multi-team players of 2026-27 (Larkin, Reilly, Crotty, Raty stay OUT
 with honest counts for real absences; Struble, Hunt, Mercer, Wright, Wood, Sasson IN).
+
+**28 Nov 2026: grading failed on 27 Nov** ("ON CONFLICT DO UPDATE cannot affect row a second
+time"). grade.py read pick_snapshots (2,745 rows) in 1,000-row pages with NO order; the CI
+read saw 13 of 15 games and a duplicated row (offset paging is not stable without ORDER BY,
+esp. right after the morning run rewrote the table). Fix: ordered read (board, game_id,
+subject) + duplicate guards on snapshots and graded rows. 27 Nov re-graded by hand (243
+picks). RULE: every paged PostgREST read must have an explicit `order` on a unique key.
