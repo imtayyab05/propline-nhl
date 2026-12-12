@@ -294,7 +294,8 @@ the last 30 days (stats API goalie/summary, one call); "set" accepts any of them
 feed lagged Brossoit's ANA call-up on 1-2 Nov. The goalie's name travels with the override
 (goalie_overrides -> (id, name)) so a call-up missing from the roster feed is not blank.
 Tested: Cooper Black (FLA, 0 NHL games last season, not on the roster feed) confirmed ->
-SV .894 (shrunk to league), no NaN on any board. (2) AI feed gated: env **FEED_SECRET**
+SV .894 (shrunk to league), no NaN on any board. (2) [GATE OFF since 12 Dec, see the end]
+AI feed gated: env **FEED_SECRET**
 (Netlify), ?key= or x-feed-key header; read with the service key; ai_feed closed to anon
 (db/feed_lock.sql - run AFTER the deploy). Copy for AI asks once (localStorage
 propline_feed_key) via the Update Now dialog.
@@ -354,3 +355,12 @@ on the Goalies tab and in the feed too. Call-ups not on the roster feed: panel "
 terms as api-web; lists off-roster goalies with their club); "set" accepts one only if
 /player/{id}/landing says active G of that club. Testing note: api-web returns 429 to
 rapid-fire calls - cache responses in test loops.
+
+**12 Dec 2026: AI feed passphrase REMOVED (Devin's decision; Gemini had trouble with it).**
+One switch in netlify/functions/feed.mjs: `FEED_LOCKED = false`. Any ?key= / x-feed-key is
+ignored, so old links work. Copy for AI copies at once and clears `propline_feed_key`.
+Public, so the CDN caches good answers 60 s per date + format (`Netlify-Vary`); errors, and
+answers without the live NHL status, are never cached. ai_feed stays closed to anon
+(db/feed_lock.sql). WHEN SUBSCRIPTIONS LAUNCH: set FEED_LOCKED = true, set a NEW FEED_SECRET
+(the old one has been pasted into chats - never reuse it), and restore the Copy for AI prompt
+from commit 34958a6.

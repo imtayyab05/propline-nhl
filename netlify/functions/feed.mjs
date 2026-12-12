@@ -1,11 +1,13 @@
-// AI data feed (order 4, Nov 2026): GET /api/feed?date=YYYY-MM-DD[&format=md|json]&key=...
+// AI data feed (order 4, Nov 2026): GET /api/feed?date=YYYY-MM-DD[&format=md|json]
 //
-// Passphrase-gated since 4 Nov 2026 (Devin's request): FEED_SECRET in the Netlify env,
-// passed as ?key= (for links given to AI tools) or the x-feed-key header (the dashboard's
-// Copy for AI button). It is separate from ADMIN_SECRET, so a link handed to an AI tool
-// never carries the power to change the boards. Read-only: ai_feed is read here with
-// the service key, and the table is closed to the anon key (db/feed_lock.sql), so the
-// feed cannot be pulled straight from Supabase with the public key either.
+// OPEN since 12 Dec 2026 (Devin's decision: Gemini had trouble with the passphrase). Any
+// ?key= or x-feed-key still sent, right or wrong, is ignored, so his old links work.
+// To gate it again (planned for when subscriptions launch): set FEED_LOCKED = true and
+// put a NEW FEED_SECRET in the Netlify env - the old one has been pasted into chats - and
+// give the dashboard's Copy for AI its prompt back (web/index.html, commit 34958a6).
+//
+// Read-only: ai_feed is read here with the service key, and the table stays closed to the
+// anon key (db/feed_lock.sql), so this function is the only way to the feed.
 //
 // Game status is overlaid live from the official NHL score feed at request time, so a
 // model reading this never has to guess whether a game is scheduled, LIVE or final.
@@ -17,6 +19,8 @@
 import { timingSafeEqual } from 'node:crypto';
 import { toMarkdown } from '../lib/feedmd.mjs';
 
+const FEED_LOCKED = false;     // the one switch: true = FEED_SECRET required again
+
 const NHL = 'https://api-web.nhle.com/v1';
 
 function easternDate(d = new Date()) {
@@ -26,7 +30,7 @@ function easternDate(d = new Date()) {
 async function liveStatus(day) {
   try {
     const r = await fetch(`${NHL}/score/${day}`);
-    if (!r.ok) return {};
+    if (!r.ok) return null;
     const j = await r.json();
     const out = {};
     for (const g of j.games || []) {
@@ -38,7 +42,7 @@ async function liveStatus(day) {
                                           + (['OT', 'SO'].includes(g.gameOutcome?.lastPeriodType) ? ` (${g.gameOutcome.lastPeriodType})` : '') } : {}) };
     }
     return out;
-  } catch { return {}; }
+  } catch { return null; }
 }
 
 function keyOk(given) {
@@ -48,34 +52,42 @@ function keyOk(given) {
   return a.length === b.length && timingSafeEqual(a, b);
 }
 
-const PRIVATE = { 'Cache-Control': 'private, no-store', 'Access-Control-Allow-Origin': '*' };
+const CORS = { 'Access-Control-Allow-Origin': '*' };
+const NO_STORE = { ...CORS, 'Cache-Control': 'private, no-store' };
+// Public feed: the CDN answers repeats for 60 s without running the function. Only date and
+// format make a different copy, so a leftover ?key= shares the same one. Browsers always
+// ask again.
+const CACHED = { ...CORS, 'Cache-Control': 'public, max-age=0, must-revalidate',
+                 'Netlify-CDN-Cache-Control': 'public, s-maxage=60',
+                 'Netlify-Vary': 'query=date|format' };
+const fail = (error, status) => Response.json({ error }, { status, headers: NO_STORE });
 
 export default async (req) => {
   const u = new URL(req.url);
-  if (!keyOk(u.searchParams.get('key') || req.headers.get('x-feed-key'))) {
+  if (FEED_LOCKED && !keyOk(u.searchParams.get('key') || req.headers.get('x-feed-key'))) {
     await new Promise(r => setTimeout(r, 600));            // slow down guessing
-    return Response.json({ error: 'feed passphrase required (?key=...)' },
-                         { status: 401, headers: PRIVATE });
+    return fail('feed passphrase required (?key=...)', 401);
   }
   const day = u.searchParams.get('date') || easternDate();
-  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return Response.json({ error: 'date=YYYY-MM-DD' }, { status: 400 });
+  if (!/^\d{4}-\d{2}-\d{2}$/.test(day)) return fail('date=YYYY-MM-DD', 400);
   const fmt = u.searchParams.get('format') === 'md' ? 'md' : 'json';
 
   const url = process.env.SUPABASE_URL?.replace(/\/$/, '');
   const svc = process.env.SUPABASE_SERVICE_KEY;          // ai_feed is closed to anon
-  if (!url || !svc) return Response.json({ error: 'feed not configured' }, { status: 500 });
+  if (!url || !svc) return fail('feed not configured', 500);
   const r = await fetch(`${url}/rest/v1/ai_feed?slate_date=eq.${day}&select=feed`, {
     headers: { apikey: svc, Authorization: `Bearer ${svc}` } });
-  if (!r.ok) return Response.json({ error: `feed unavailable (${r.status})` }, { status: 502 });
+  if (!r.ok) return fail(`feed unavailable (${r.status})`, 502);
   const rows = await r.json();
-  if (!rows.length) return Response.json({ error: `no feed for ${day}` }, { status: 404 });
+  if (!rows.length) return fail(`no feed for ${day}`, 404);
 
   const feed = rows[0].feed;
   const live = await liveStatus(day);
-  for (const g of feed.games || []) Object.assign(g, live[g.id] || {});
+  for (const g of feed.games || []) Object.assign(g, live?.[g.id] || {});
 
-  // private: the URL carries the passphrase, so no shared cache may keep a copy
-  const headers = PRIVATE;
+  // Not cached when locked (a shared copy would skip the key check), nor when the live
+  // status could not be read (the next request should try again).
+  const headers = FEED_LOCKED || !live ? NO_STORE : CACHED;
   return fmt === 'md'
     ? new Response(toMarkdown(feed), { headers: { ...headers, 'Content-Type': 'text/markdown; charset=utf-8' } })
     : Response.json(feed, { headers });

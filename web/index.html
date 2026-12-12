@@ -652,7 +652,7 @@ function askRun({needSecret, error, title, text, okLabel}){
     const scrim = $('#scrim'), input = $('#msecret'), err = $('#merr');
     input.classList.toggle('hidden', !needSecret);
     input.value = '';
-    // the same dialog also asks for the AI feed passphrase (title / text / okLabel)
+    // title / text / okLabel: for other prompts (the AI feed used it while it was gated)
     $('#mt').textContent = title || 'Start a pipeline run?';
     $('#mok').textContent = okLabel || 'Start run';
     $('#mbody').textContent = text || (needSecret
@@ -1408,37 +1408,21 @@ async function init(){
   $('#refresh').addEventListener('click', refresh);
   $('#update').addEventListener('click', updateNow);
   $('#csv').addEventListener('click', downloadCsv);
-  // AI data feed (order 4): the same summary served at /api/feed?date=...&format=md
-  // AI data feed (order 4). Passphrase-gated since 4 Nov 2026 (FEED_SECRET, not the
-  // admin or Update Now one): asked once in the usual dialog, remembered on this device.
-  const askFeedKey = error => askRun({needSecret: true, error, title: 'Copy the AI data feed',
-    okLabel: 'Copy', text: 'Enter the AI feed passphrase. It is remembered on this device, so you will only be asked once.'});
+  // AI data feed (order 4): the same summary served at /api/feed?date=...&format=md.
+  // Open since 12 Dec 2026 (Devin's decision); drop the passphrase this device remembered.
+  try { localStorage.removeItem('propline_feed_key'); } catch {}
   async function copyFeed(){
-    let key = null;
-    try { key = localStorage.getItem('propline_feed_key'); } catch {}
-    if (!key) {
-      key = await askFeedKey();
-      if (!key) return;
-      try { localStorage.setItem('propline_feed_key', key); } catch {}
-    }
-    const url = `/api/feed?date=${slateDate}&format=md`;
     try {
-      const r = await fetch(url, {headers: {'X-Feed-Key': key}});
-      if (r.status === 401) {
-        try { localStorage.removeItem('propline_feed_key'); } catch {}
-        const retry = await askFeedKey('That passphrase was rejected.');
-        if (retry) { try { localStorage.setItem('propline_feed_key', retry); } catch {} return copyFeed(); }
-        return;
-      }
+      const r = await fetch(`/api/feed?date=${slateDate}&format=md`);
       if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
       const text = await r.text();
       try {
         await navigator.clipboard.writeText(text);
         toast(`Copied the ${slateDate} summary for AI (${Math.round(text.length / 1000)}k characters).`);
       } catch {
-        // Clipboard blocked: show the text itself for copying by hand. Never open the
-        // feed URL with the passphrase in it - that put the key in the address bar on
-        // 4 Nov 2026 (it was then visible in a screenshot and had to be changed).
+        // Clipboard blocked: show the text itself for copying by hand. If the feed is ever
+        // gated again, never open its URL with the passphrase in it: on 4 Nov 2026 that put
+        // the key in the address bar, and from there in a screenshot.
         window.open(URL.createObjectURL(new Blob([text], {type: 'text/plain;charset=utf-8'})), '_blank', 'noopener');
         toast('Could not reach the clipboard; the summary opened in a new tab to copy by hand.');
       }
