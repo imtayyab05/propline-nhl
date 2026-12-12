@@ -337,3 +337,18 @@ read saw 13 of 15 games and a duplicated row (offset paging is not stable withou
 esp. right after the morning run rewrote the table). Fix: ordered read (board, game_id,
 subject) + duplicate guards on snapshots and graded rows. 27 Nov re-graded by hand (243
 picks). RULE: every paged PostgREST read must have an explicit `order` on a unique key.
+
+**12 Dec 2026 (maintenance): goalies OUT in the panel** (COL: Wedgewood + Blackwood hurt,
+Nabokov up). Stored as manual_overrides kind "status", value "out" (no SQL). Confirmed and
+OUT exclude each other per goalie (override.mjs clears the other; `overrides.goalie_outs`
+lets a confirmation win if both exist). `project_starters(manual_out=)` drops them BEFORE
+starter / backup / back-to-back; reason "X, Y marked out manually; ...", confidence never
+above lean until confirmed. Priority unchanged: boxscore > posted roster > manual >
+projection (a posted roster with only OUT goalies is followed, and the reason says so).
+All out -> goalie None, confidence "none", "no available goalie, confirm one", league SV%;
+"none" counts as a lean for badge suppression. No quality row (no NHL games) -> league SV%
+on the Goalies tab and in the feed too. Call-ups not on the roster feed: panel "Find" ->
+`find_goalie` -> search.d3.nhle.com/api/v1/search/player (NHL.com's own search, same robots
+terms as api-web; lists off-roster goalies with their club); "set" accepts one only if
+/player/{id}/landing says active G of that club. Testing note: api-web returns 429 to
+rapid-fire calls - cache responses in test loops.

@@ -257,7 +257,9 @@ def main() -> int:
             rates = rates.merge(xg_players, on="player_id", how="left")
         quality = goalie_quality(goalie_logs, season, prev, day)
         sv = dict(zip(quality["goalie_id"], quality["sv_pct"]))
-        starters["sv_pct"] = starters["goalie_id"].map(sv)
+        # a call-up with no NHL games has no row: show the league average scoring uses
+        starters["sv_pct"] = starters["goalie_id"].map(sv).fillna(
+            quality.attrs["league_sv_pct"])
         sa_pos = shots_allowed_by_position(skater_logs, season, prev, day)
         absences = team_absences(avail)
         print(f"  ok    {len(rates)} skaters with history, {len(quality)} goalies, "

@@ -169,7 +169,8 @@ def main() -> int:
     print(f"  ok    manual overrides: {overrides.summary(manual)}")
     starters = project_starters(schedule, rosters, goalie_logs, team_logs, season, prev,
                                 day, dressed=dressed, confirmed=confirmed,
-                                manual=overrides.goalie_overrides(manual))
+                                manual=overrides.goalie_overrides(manual),
+                                manual_out=overrides.goalie_outs(manual))
     for _, s in starters.iterrows():
         print(f"        {s['team']:4} {str(s['goalie_name']):24} {s['status']:9} "
               f"{s['confidence']:9} {s['reason']}")

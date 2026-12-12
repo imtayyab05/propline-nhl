@@ -4,6 +4,9 @@
 //   action "games"   today's games (ET slate) and the active overrides
 //   action "roster"  {team}  that club's current goalies and skaters (official NHL feed)
 //   action "set"     {team, player_id, kind: "goalie"|"status", value: "confirmed"|"out"|"in"}
+//                    "out" also takes a goalie. A goalie is never both confirmed and out:
+//                    setting one removes the other. Several can be out at once.
+//   action "find_goalie"  {team, q}  a call-up the roster feed does not list yet, by name
 //   action "remove"  {id}
 //   action "set_total"     {game_id, total, over_price?, under_price?}  his book's game total
 //   action "remove_total"  {id}
@@ -107,6 +110,33 @@ async function gameRosterGoalies(game, team) {
   } catch { return []; }
 }
 
+// A call-up the roster feed has not added yet (12 Dec 2026). The NHL site's own player
+// search finds goalies who are on no roster, each tied to his club; it was the only NHL
+// source that did (/prospects/COL lists one goalie). Used for the name lookup only: what
+// may be saved is decided by clubGoalie below, from the player's own official page.
+const SEARCH = 'https://search.d3.nhle.com/api/v1/search/player';
+
+async function findGoalies(team, q) {
+  const r = await fetch(`${SEARCH}?culture=en-us&limit=25&active=true&q=${encodeURIComponent(q)}`);
+  if (!r.ok) throw new Error(`player search ${r.status}`);
+  const all = (await r.json() || []).filter(x => x.positionCode === 'G');
+  return {
+    found: all.filter(x => x.teamAbbrev === team)
+      .map(x => ({ player_id: Number(x.playerId), pos: 'G', name: x.name, source: 'found by name' })),
+    elsewhere: all.filter(x => x.teamAbbrev !== team).slice(0, 3)
+      .map(x => `${x.name} (${x.teamAbbrev ?? 'no club'})`),
+  };
+}
+
+async function clubGoalie(team, pid) {
+  const r = await fetch(`${NHL}/player/${pid}/landing`);
+  if (!r.ok) return undefined;
+  const j = await r.json();
+  if (j.position !== 'G' || !j.isActive || j.currentTeamAbbrev !== team) return undefined;
+  return { player_id: pid, pos: 'G',
+           name: `${j.firstName?.default ?? ''} ${j.lastName?.default ?? ''}`.trim() };
+}
+
 async function roster(team, game) {
   const r = await fetch(`${NHL}/roster/${encodeURIComponent(team)}/current`);
   if (!r.ok) throw new Error(`roster ${team}: ${r.status}`);
@@ -181,6 +211,13 @@ export default async (req) => {
       return json({ team: body.team, game: g, ...(await roster(body.team, g)) });
     }
 
+    if (body.action === 'find_goalie') {
+      const q = String(body.q ?? '').trim();
+      if (!gameOf(body.team)) return json({ error: `${body.team} does not play today` }, 400);
+      if (q.length < 3 || q.length > 40) return json({ error: 'type at least 3 letters of his name' }, 400);
+      return json(await findGoalies(body.team, q));
+    }
+
     if (body.action === 'set') {
       const { team, kind, value } = body;
       const pid = Number(body.player_id);
@@ -191,15 +228,26 @@ export default async (req) => {
       if (!g) return json({ error: `${team} does not play today` }, 400);
       if (g.started) return json({ error: 'that game has started; overrides are closed' }, 409);
       const ro = await roster(team, g);
-      const pool = kind === 'goalie' ? ro.goalies : ro.skaters;
-      const player = pool.find(x => x.player_id === pid);
-      if (!player) return json({ error: `not a ${kind === 'goalie' ? 'goalie' : 'skater'} on ${team}'s roster` }, 400);
+      // "out" may name a goalie too (12 Dec 2026); "in" stays skaters only, since the
+      // way to say a goalie is in is to confirm him
+      let player = kind === 'goalie' ? ro.goalies.find(x => x.player_id === pid)
+        : ro.skaters.find(x => x.player_id === pid) ||
+          (value === 'out' ? ro.goalies.find(x => x.player_id === pid) : undefined);
+      // a call-up found by name in the panel, on no roster yet
+      if (!player && kind === 'goalie') player = await clubGoalie(team, pid);
+      if (!player) return json({ error: `not a ${kind === 'goalie' ? 'goalie' : 'player'} on ${team}'s roster` }, 400);
 
       // replace the active override for the same team (goalie) or player (status)
-      const same = kind === 'goalie' ? `team=eq.${team}` : `player_id=eq.${pid}`;
       const now = new Date().toISOString();
-      await sb(`manual_overrides?slate_date=eq.${day}&kind=eq.${kind}&${same}&removed_at=is.null`,
-               { method: 'PATCH', body: { removed_at: now }, prefer: 'return=minimal' });
+      const clear = which => sb(`manual_overrides?slate_date=eq.${day}&${which}&removed_at=is.null`,
+                                { method: 'PATCH', body: { removed_at: now }, prefer: 'return=minimal' });
+      if (kind === 'goalie') {
+        await clear(`kind=eq.goalie&team=eq.${team}`);
+        await clear(`kind=eq.status&player_id=eq.${pid}`);     // confirming him undoes his OUT
+      } else {
+        await clear(`kind=eq.status&player_id=eq.${pid}`);
+        await clear(`kind=eq.goalie&player_id=eq.${pid}`);     // OUT undoes his confirmation
+      }
       await sb('manual_overrides', { method: 'POST', prefer: 'return=minimal', body: {
         slate_date: day, kind, team, player_id: pid, player_name: player.name, value,
         game_id: g.game_id, game_start: g.start } });

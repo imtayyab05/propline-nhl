@@ -87,6 +87,20 @@ def goalie_overrides(ov: pd.DataFrame) -> dict[str, tuple[int, str]]:
     return {t: (int(p), n) for t, p, n in zip(g["team"], g["player_id"], g["player_name"])}
 
 
+def goalie_outs(ov: pd.DataFrame) -> dict[str, dict[int, str]]:
+    """team -> {player_id: name} marked OUT by hand (12 Dec 2026). Skaters are in here too;
+    goalies.project_starters only looks up its own candidates. A goalie who is also
+    confirmed is not out: the panel keeps the two apart, and here the confirmation wins."""
+    if ov is None or ov.empty:
+        return {}
+    confirmed = {pid for pid, _ in goalie_overrides(ov).values()}
+    out: dict[str, dict[int, str]] = {}
+    for _, r in ov[(ov["kind"] == "status") & (ov["value"] == "out")].iterrows():
+        if int(r["player_id"]) not in confirmed:
+            out.setdefault(r["team"], {})[int(r["player_id"])] = r["player_name"]
+    return out
+
+
 def status_overrides(ov: pd.DataFrame) -> dict[int, str]:
     """player_id -> "out" | "in"."""
     if ov is None or ov.empty:

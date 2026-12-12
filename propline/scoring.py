@@ -181,7 +181,9 @@ def _goalie_sv(starters: pd.DataFrame, quality: pd.DataFrame) -> dict[str, dict]
             val = LEAN_GOALIE_WEIGHT * main + (1 - LEAN_GOALIE_WEIGHT) * back
         else:
             val = main
-        out[s["team"]] = {"sv": val, "name": s["goalie_name"], "status": s["status"],
+        # NaN after the Excel round trip when every goalie is marked out
+        out[s["team"]] = {"sv": val, "name": s["goalie_name"] if pd.notna(s["goalie_name"])
+                          else None, "status": s["status"],
                           "confidence": s["confidence"],
                           "manual": bool(s.get("manual")) if s.get("manual") == s.get("manual")
                           else False}
@@ -205,7 +207,10 @@ def goalie_check(*sides) -> str:
     """
     lean = [f"{(g or {}).get('name') or '?'} ({team})" for team, g in sides
             if (g or {}).get("confidence") == "lean"]
-    return ("Not sure to start: " + ", ".join(lean)) if lean else ""
+    none = [team for team, g in sides if (g or {}).get("confidence") == "none"]
+    return "; ".join(x for x in (
+        ("Not sure to start: " + ", ".join(lean)) if lean else "",
+        ("No available goalie, confirm one: " + ", ".join(none)) if none else "") if x)
 
 
 EARLY_EXIT_TOP = 25      # a "left last game early" player is kept below this rank
@@ -360,8 +365,9 @@ def score_total_goals(schedule, team_tbl, starters, quality, absences) -> pd.Dat
             "home_goalie": hg.get("name"), "away_goalie": ag.get("name"),
             "home_goalie_sv": hg.get("sv"), "away_goalie_sv": ag.get("sv"),
             "goalies_status": f"{ag.get('status', '?')} / {hg.get('status', '?')}",
-            "goalies_lean": int(hg.get("confidence") == "lean") +
-                            int(ag.get("confidence") == "lean"),
+            # "none" = every goalie marked out: as unsettled as a lean, or more
+            "goalies_lean": int(hg.get("confidence") in ("lean", "none")) +
+                            int(ag.get("confidence") in ("lean", "none")),
             "goalie_check": goalie_check((a, ag), (h, hg)),
             "override_note": manual_note((a, ag), (h, hg)) or None,
             "missing_regulars": int(_ab(h, "missing_regulars") + _ab(a, "missing_regulars")),

@@ -76,8 +76,13 @@
     <div id="teamBox" class="hidden">
       <h2 id="teamTitle"></h2>
       <div class="card">
-        <div class="meta" style="margin-bottom:6px">Confirm the starting goalie</div>
-        <div class="row" id="goalies"></div>
+        <div class="meta" style="margin-bottom:6px">Goalies: confirm tonight's starter, or mark one OUT (more than one can be out)</div>
+        <div class="wrap"><table><tbody id="goalies"></tbody></table></div>
+        <div class="row" style="margin-top:10px">
+          <input id="gfind" placeholder="Call-up not listed? Type his name" style="flex:1;min-width:200px">
+          <button id="gfindBtn">Find</button>
+        </div>
+        <div class="meta" id="gfindMsg" style="margin-top:6px"></div>
       </div>
       <div class="card" style="margin-top:10px">
         <div class="meta" style="margin-bottom:6px">Mark a skater OUT or IN for tonight</div>
@@ -110,7 +115,7 @@
 <script>
 const $ = s => document.querySelector(s);
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
-let SECRET = '', GAMES = [], ROSTER = null, TEAM = null, CONSENSUS = {};
+let SECRET = '', GAMES = [], ROSTER = null, TEAM = null, CONSENSUS = {}, ACTIVE = [];
 try { SECRET = sessionStorage.getItem('pl_admin') || ''; } catch {}
 
 const et = iso => new Date(iso).toLocaleTimeString('en-US', {timeZone:'America/New_York', hour:'numeric', minute:'2-digit'});
@@ -125,6 +130,8 @@ async function api(action, extra={}){
 }
 
 function renderActive(list){
+  ACTIVE = list;
+  if (ROSTER) renderGoalies();                 // badges follow what is active
   $('#active').innerHTML = list.map(o => `<tr>
     <td>${esc(o.team)}</td><td>${esc(o.player_name)}</td>
     <td>${o.kind === 'goalie' ? '<span class="badge b-g">Goalie confirmed</span>'
@@ -192,12 +199,41 @@ async function openTeam(team){
   $('#teamBox').classList.remove('hidden');
   const g = ROSTER.game;
   $('#teamTitle').textContent = `${team} — ${g.away} @ ${g.home}, ${et(g.start)} ET`;
-  $('#goalies').innerHTML = ROSTER.goalies.map(p =>
-    `<button data-g="${p.player_id}">Confirm ${esc(p.name)}</button>`).join('') || '<span class="meta">No goalies on the roster feed.</span>';
-  document.querySelectorAll('[data-g]').forEach(b => b.onclick = () => save({kind:'goalie', value:'confirmed', player_id:+b.dataset.g}));
-  renderSkaters(); say('');
+  $('#gfind').value = ''; $('#gfindMsg').textContent = '';
+  renderGoalies(); renderSkaters(); say('');
   $('#teamBox').scrollIntoView({behavior:'smooth'});
 }
+
+function renderGoalies(){
+  const mine = id => ACTIVE.filter(o => o.player_id === id);
+  $('#goalies').innerHTML = ROSTER.goalies.map(p => {
+    const conf = mine(p.player_id).some(o => o.kind === 'goalie');
+    const out = mine(p.player_id).some(o => o.kind === 'status' && o.value === 'out');
+    return `<tr><td>${esc(p.name)} ${conf ? '<span class="badge b-g">Confirmed</span>' : ''}${out ? '<span class="badge b-out">OUT</span>' : ''}
+        ${p.source === 'found by name' ? '<span class="meta">found by name</span>' : ''}</td>
+      <td style="text-align:right;white-space:nowrap"><button class="in" data-g="${p.player_id}" ${conf ? 'disabled' : ''}>Confirm</button>
+      ${p.source === 'found by name' ? '' : `<button class="out" data-go="${p.player_id}" ${out ? 'disabled' : ''}>Out</button>`}</td></tr>`;
+  }).join('') || '<tr><td class="meta">No goalies on the roster feed.</td></tr>';
+  document.querySelectorAll('[data-g]').forEach(b => b.onclick = () => save({kind:'goalie', value:'confirmed', player_id:+b.dataset.g}));
+  document.querySelectorAll('[data-go]').forEach(b => b.onclick = () => save({kind:'status', value:'out', player_id:+b.dataset.go}));
+}
+
+// A call-up the NHL roster feed does not list yet: look him up by name, then Confirm.
+async function findGoalie(){
+  const q = $('#gfind').value.trim(), m = $('#gfindMsg');
+  if (!ROSTER || !q) return;
+  m.textContent = 'Searching…';
+  try {
+    const j = await api('find_goalie', {team: TEAM, q});
+    const fresh = j.found.filter(p => !ROSTER.goalies.some(x => x.player_id === p.player_id));
+    ROSTER.goalies.push(...fresh); renderGoalies();
+    m.textContent = fresh.length ? `Added ${fresh.map(p => p.name).join(', ')}. Press Confirm if he starts.`
+      : j.found.length ? `${j.found[0].name} is already in the list above.`
+      : `No ${TEAM} goalie by that name.` + (j.elsewhere.length ? ` Found elsewhere: ${j.elsewhere.join(', ')}.` : '');
+  } catch (e) { m.textContent = e.message; }
+}
+$('#gfindBtn').onclick = findGoalie;
+$('#gfind').onkeydown = e => { if (e.key === 'Enter') findGoalie(); };
 
 function renderSkaters(){
   const q = $('#find').value.trim().toLowerCase();

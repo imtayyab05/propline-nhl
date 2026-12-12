@@ -66,7 +66,7 @@ def _status(state) -> str:
             "OFF": "final", "FINAL": "final"}.get(str(state), "scheduled")
 
 
-def _goalie(s, sv) -> dict:
+def _goalie(s, sv, league=None) -> dict:
     if s is None:
         return {}
     if s.get("manual"):
@@ -75,8 +75,11 @@ def _goalie(s, sv) -> dict:
         st = "confirmed"
     else:
         st = f"projected ({s.get('confidence')})"
-    v = _r(sv.get(s.get("goalie_id")), 3)
-    return {"name": s.get("goalie_name"), "sv": v, "status": st,
+    # league average for a goalie with no NHL games, and when every goalie is marked out
+    v = _r(sv.get(s.get("goalie_id"), league), 3)
+    name = s.get("goalie_name")
+    return {"name": name if isinstance(name, str) and name else "NO AVAILABLE GOALIE",
+            "sv": v, "status": st,
             **({"weak_sv": True} if v is not None and v <= WEAK_SV else {})}
 
 
@@ -84,6 +87,7 @@ def build(day: str, schedule: pd.DataFrame, starters: pd.DataFrame, quality: pd.
           avail: pd.DataFrame, player_scores: pd.DataFrame, total_goals: pd.DataFrame,
           boards: dict, record: dict | None, run_kind: str) -> dict:
     sv = dict(zip(quality["goalie_id"], quality["sv_pct"])) if quality is not None else {}
+    league = quality.attrs.get("league_sv_pct") if quality is not None else None
     st = {r["team"]: r for r in starters.to_dict("records")} if not starters.empty else {}
     tg = boards.get("team_goals", pd.DataFrame())
     tg = {r["team"]: r for r in tg.to_dict("records")} if not tg.empty else {}
@@ -115,7 +119,7 @@ def build(day: str, schedule: pd.DataFrame, starters: pd.DataFrame, quality: pd.
                 "mkt_tt": _r(x.get("market_team_total"), 1),
                 "ml": _r(m.get("pick_ml") if m.get("pick") == team else m.get("dog_ml"), 0),
                 "b2b": bool(s.get("back_to_back")) if s is not None else None,
-                "goalie": _goalie(s, sv),
+                "goalie": _goalie(s, sv, league),
                 "out": out_by_team.get(team) or None,
             }.items() if v not in (None, False)}
         games.append({k: v for k, v in {

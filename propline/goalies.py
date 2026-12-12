@@ -41,12 +41,16 @@ STARTER_COLS = ["game_id", "team", "team_id", "goalie_id", "goalie_name", "statu
                 "last_start", "back_to_back", "backup_id", "backup_name"]
 
 
+NO_GOALIE = "no available goalie, confirm one"
+
+
 def project_starters(schedule: pd.DataFrame, rosters: pd.DataFrame,
                      goalie_logs: pd.DataFrame, team_logs: pd.DataFrame,
                      season: int, prev_season: int, day: str,
                      dressed: pd.DataFrame | None = None,
                      confirmed: pd.DataFrame | None = None,
-                     manual: dict | None = None) -> pd.DataFrame:
+                     manual: dict | None = None,
+                     manual_out: dict | None = None) -> pd.DataFrame:
     """One row per team playing today: who we expect in net and why."""
     if schedule.empty:
         return pd.DataFrame(columns=STARTER_COLS)
@@ -106,11 +110,26 @@ def project_starters(schedule: pd.DataFrame, rosters: pd.DataFrame,
                              "backup_id": None, "backup_name": None})
                 continue
 
-            no1 = table[0]
+            # Marked OUT in the admin panel (12 Dec 2026: COL, two goalies hurt, the feed
+            # still projecting one of them). They leave the candidates before the starter,
+            # the backup and the back-to-back switch are chosen. `everyone` keeps them for
+            # the two official sources that outrank a manual mark (roster, boxscore).
+            everyone = table
+            out_ids = {int(p): n for p, n in ((manual_out or {}).get(team) or {}).items()}
+            outs = [r for r in everyone if int(r["pid"]) in out_ids]
+            out_names = ", ".join(str(out_ids[int(r["pid"])] or names.get(r["pid"]) or "?")
+                                  .split()[-1] for r in outs)
+            table = [r for r in everyone if int(r["pid"]) not in out_ids]
+
+            # no goalie left: keep the game on the boards (scored at the league save %)
+            none_left = {"pid": None, "starts": 0, "last": ""}
+            no1 = table[0] if table else none_left
             no2 = table[1] if len(table) > 1 else None
             pick, other = no1, no2
             share = no1["starts"] / n_recent if n_recent else None
-            if n_recent >= EARLY_SEASON_GAMES:
+            if not table:
+                reason, conf = NO_GOALIE, "none"
+            elif n_recent >= EARLY_SEASON_GAMES:
                 reason = f"started {no1['starts']} of last {n_recent}"
                 conf = "high" if share is not None and share >= HIGH_SHARE else "lean"
             else:
@@ -132,10 +151,24 @@ def project_starters(schedule: pd.DataFrame, rosters: pd.DataFrame,
                              (dressed["team_id"] == tid) & (dressed["position"] == "G")]
                 if not dg.empty and pick["pid"] not in set(dg["player_id"]):
                     alt = [r for r in table if r["pid"] in set(dg["player_id"])]
+                    still = [r for r in outs if r["pid"] in set(dg["player_id"])]
                     if alt:
-                        other, pick = pick, alt[0]
+                        other, pick = (pick if pick["pid"] is not None else None), alt[0]
                         reason = "projected goalie is not on tonight's game roster"
                         conf = "lean"
+                    elif still:
+                        # the roster outranks the mark: the only goalies on it are "out"
+                        pick = still[0]
+                        other = still[1] if len(still) > 1 else None
+                        reason = ("following tonight's game roster: "
+                                  f"{names.get(pick['pid'])} is on it and no other "
+                                  "available goalie is")
+                        conf = "lean"
+
+            if outs:
+                # a hand-edited depth chart is never better than a lean until confirmed
+                reason = f"{out_names} marked out manually; {reason}"
+                conf = "lean" if conf == "high" else conf
 
             # Manual confirmation from the admin panel (order 4). The official game
             # roster beats it: a goalie the posted roster leaves off cannot start.
@@ -152,7 +185,7 @@ def project_starters(schedule: pd.DataFrame, rosters: pd.DataFrame,
                 if posted and mg not in posted:
                     reason = f"manual pick is not on tonight's game roster; {reason}"
                 else:
-                    match = [r for r in table if r["pid"] == mg]
+                    match = [r for r in everyone if r["pid"] == mg]
                     pick = match[0] if match else {"pid": mg, "starts": 0, "last": ""}
                     other = next((r for r in table if r["pid"] != mg), None)
                     row["status"], row["manual"] = "confirmed", True
@@ -164,11 +197,13 @@ def project_starters(schedule: pd.DataFrame, rosters: pd.DataFrame,
                                (confirmed["team_id"] == tid)]
                 if not cg.empty:
                     gid = int(cg["goalie_id"].iloc[0])
-                    match = [r for r in table if r["pid"] == gid]
+                    match = [r for r in everyone if r["pid"] == gid]
                     pick = match[0] if match else {"pid": gid, "starts": 0, "last": ""}
                     other = next((r for r in table if r["pid"] != gid), None)
                     row["status"], row["manual"] = "confirmed", False
                     reason, conf = "starter per official boxscore", "confirmed"
+                    if gid in out_ids:
+                        reason += " (was marked out manually)"
 
             rows.append({**row, "goalie_id": pick["pid"],
                          "goalie_name": names.get(pick["pid"]),
