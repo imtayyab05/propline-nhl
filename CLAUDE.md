@@ -342,8 +342,10 @@ picks). RULE: every paged PostgREST read must have an explicit `order` on a uniq
 Nabokov up). Stored as manual_overrides kind "status", value "out" (no SQL). Confirmed and
 OUT exclude each other per goalie (override.mjs clears the other; `overrides.goalie_outs`
 lets a confirmation win if both exist). `project_starters(manual_out=)` drops them BEFORE
-starter / backup / back-to-back; reason "X, Y marked out manually; ...", confidence never
-above lean until confirmed. Priority unchanged: boxscore > posted roster > manual >
+starter / backup / back-to-back; reason "X, Y marked out manually; ...". "high" is capped at
+"lean" ONLY when the goalie who would have been picked without the marks (incl. the
+back-to-back switch) is marked out; a backup / third-stringer marked out leaves a firm No. 1
+"high" and his Model Lean visible (corrected 12 Dec, same day). Priority unchanged: boxscore > posted roster > manual >
 projection (a posted roster with only OUT goalies is followed, and the reason says so).
 All out -> goalie None, confidence "none", "no available goalie, confirm one", league SV%;
 "none" counts as a lean for badge suppression. No quality row (no NHL games) -> league SV%

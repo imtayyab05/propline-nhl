@@ -166,9 +166,15 @@ def project_starters(schedule: pd.DataFrame, rosters: pd.DataFrame,
                         conf = "lean"
 
             if outs:
-                # a hand-edited depth chart is never better than a lean until confirmed
                 reason = f"{out_names} marked out manually; {reason}"
-                conf = "lean" if conf == "high" else conf
+                # Lean only when the mark changes who is projected: marking a backup or a
+                # third-stringer out says nothing about a firm No. 1.
+                unmarked = everyone[0]
+                if (played_yesterday and len(everyone) > 1
+                        and unmarked["last"] == yesterday):
+                    unmarked = everyone[1]          # the back-to-back switch, as above
+                if conf == "high" and int(unmarked["pid"]) in out_ids:
+                    conf = "lean"
 
             # Manual confirmation from the admin panel (order 4). The official game
             # roster beats it: a goalie the posted roster leaves off cannot start.
