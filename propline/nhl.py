@@ -241,8 +241,10 @@ def _stats(report: str, cayenne: str, game_level: bool = True) -> list[dict]:
         sort.append({"property": "gameId", "direction": "ASC"})
     rows, total = [], None
     while True:
+        # compact JSON: since 17 Dec 2026 the API refuses the sort if it has spaces
         params = {"isAggregate": "false", "isGame": "true" if game_level else "false",
-                  "limit": PAGE, "start": len(rows), "sort": json.dumps(sort),
+                  "limit": PAGE, "start": len(rows),
+                  "sort": json.dumps(sort, separators=(",", ":")),
                   "cayenneExp": cayenne}
         j = _get(f"{STATS}/{report}", params)
         if total is None:
@@ -268,8 +270,32 @@ def _stats(report: str, cayenne: str, game_level: bool = True) -> list[dict]:
     return rows
 
 
-def _game_types(include_playoffs: bool) -> str:
-    return "(gameTypeId=2 or gameTypeId=3)" if include_playoffs else "gameTypeId=2"
+# Since 17 Dec 2026 (first failed run: 12:07 UTC morning slot) the stats API refuses any
+# request not shaped like NHL.com's own stats pages: "400 Unsupported request (SEASON /
+# GAME_DATE / GAME_TYPE / SORT / CANONICAL_ORDER)". What it accepts, measured that day:
+#   season:  gameTypeId=2 and seasonId<=20262027 and seasonId>=20262027  (in that order)
+#   dates:   gameDate<="2026-12-16 23:59:59" and gameDate>="2026-12-10" and gameTypeId=2
+#            (no season with a date range; the time on the upper bound is required)
+#   one game type per call - "(gameTypeId=2 or gameTypeId=3)" is refused
+#   sort as compact JSON; limit <= 100
+def _game_types(include_playoffs: bool) -> list[int]:
+    return [2, 3] if include_playoffs else [2]
+
+
+def _season_filter(season: int, game_type: int) -> str:
+    return f"gameTypeId={game_type} and seasonId<={season} and seasonId>={season}"
+
+
+def _date_filter(a: date, b: date, game_type: int) -> str:
+    return f'gameDate<="{b} 23:59:59" and gameDate>="{a}" and gameTypeId={game_type}'
+
+
+def _stats_types(report: str, types: list[int], make) -> list[dict]:
+    """One report per game type (the API takes one at a time), joined."""
+    rows = []
+    for t in types:
+        rows += _stats(report, make(t))
+    return rows
 
 
 def _chunks(start: date, end: date, days: int = 14):
@@ -294,12 +320,11 @@ def skater_game_logs(season: int, start: date, end: date,
     carries the PP / SH / EV split that tells us who is on the power play.
     """
     summ, toi = [], []
-    gt = _game_types(include_playoffs)
+    types = _game_types(include_playoffs)
     for a, b in _chunks(start, end):
-        # gameDate<= is inclusive of that whole day (verified against a 2-day window)
-        c = f'seasonId={season} and {gt} and gameDate>="{a}" and gameDate<="{b}"'
-        summ += _stats("skater/summary", c)
-        toi += _stats("skater/timeonice", c)
+        # the window is inside one season, so the dates alone pick the season
+        summ += _stats_types("skater/summary", types, lambda t: _date_filter(a, b, t))
+        toi += _stats_types("skater/timeonice", types, lambda t: _date_filter(a, b, t))
     if not summ:
         return pd.DataFrame(columns=SKATER_LOG_COLS)
 
@@ -341,8 +366,7 @@ def skater_history(season: int) -> pd.DataFrame:
     y = season // 10000
     rows = []
     for a, b in _chunks(date(y, 9, 20), date(y + 1, 5, 15)):
-        c = f'seasonId={season} and gameTypeId=2 and gameDate>="{a}" and gameDate<="{b}"'
-        rows += _stats("skater/summary", c)
+        rows += _stats("skater/summary", _date_filter(a, b, 2))
     if not rows:
         return pd.DataFrame(columns=HISTORY_COLS)
     s = pd.DataFrame(rows)
@@ -361,7 +385,8 @@ GOALIE_LOG_COLS = ["player_id", "player_name", "team", "opponent", "game_id",
 
 
 def goalie_game_logs(season: int, include_playoffs: bool = True) -> pd.DataFrame:
-    rows = _stats("goalie/summary", f"seasonId={season} and {_game_types(include_playoffs)}")
+    rows = _stats_types("goalie/summary", _game_types(include_playoffs),
+                        lambda t: _season_filter(season, t))
     if not rows:
         return pd.DataFrame(columns=GOALIE_LOG_COLS)
     d = pd.DataFrame(rows)
@@ -384,13 +409,14 @@ TEAM_LOG_COLS = ["team_id", "team", "opponent", "home_road", "game_id", "game_da
 def team_game_logs(season: int, teams: pd.DataFrame,
                    include_playoffs: bool = True) -> pd.DataFrame:
     """One row per team per game: goals, shots and special teams, for and against."""
-    c = f"seasonId={season} and {_game_types(include_playoffs)}"
-    s = pd.DataFrame(_stats("team/summary", c))
+    types = _game_types(include_playoffs)
+    get = lambda rep: _stats_types(rep, types, lambda t: _season_filter(season, t))  # noqa: E731
+    s = pd.DataFrame(get("team/summary"))
     if s.empty:
         return pd.DataFrame(columns=TEAM_LOG_COLS)
-    pp = pd.DataFrame(_stats("team/powerplay", c))[
+    pp = pd.DataFrame(get("team/powerplay"))[
         ["teamId", "gameId", "powerPlayGoalsFor", "ppOpportunities"]]
-    pk = pd.DataFrame(_stats("team/penaltykill", c))[
+    pk = pd.DataFrame(get("team/penaltykill"))[
         ["teamId", "gameId", "ppGoalsAgainst", "timesShorthanded"]]
     df = s.merge(pp, on=["teamId", "gameId"], how="left").merge(
         pk, on=["teamId", "gameId"], how="left")

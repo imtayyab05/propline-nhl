@@ -364,3 +364,15 @@ answers without the live NHL status, are never cached. ai_feed stays closed to a
 (db/feed_lock.sql). WHEN SUBSCRIPTIONS LAUNCH: set FEED_LOCKED = true, set a NEW FEED_SECRET
 (the old one has been pasted into chats - never reuse it), and restore the Copy for AI prompt
 from commit 34958a6.
+
+**17 Dec 2026: stats API now only accepts NHL.com-shaped requests.** From the 12:07 UTC
+morning slot every run failed at "[2/6] Team and goalie game logs" with `400 Unsupported
+request (SEASON)`; all stats/rest reports refused every filter we sent. The API now matches
+the exact shape NHL.com's own stats pages send: season `gameTypeId=2 and seasonId<=S and
+seasonId>=S` (in that order); dates `gameDate<="B 23:59:59" and gameDate>="A" and gameTypeId=2`
+(no season alongside, time on the upper bound required); ONE game type per call; sort as
+compact JSON (spaces -> "SORT" error); limit <= 100. Error names the rejected part (SEASON,
+GAME_DATE, GAME_TYPE, SORT, CANONICAL_ORDER, SEASON_AND_DATE, PAGINATION, PARAM). Fix in
+nhl.py (`_season_filter`, `_date_filter`, `_stats_types`); fresh pulls of 2025-26 match the
+cached files row for row. If it breaks again: open nhl.com/stats in the browser pane and read
+the stats/rest URL it requests (performance entries), then copy its shape.
